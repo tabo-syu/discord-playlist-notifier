@@ -20,6 +20,10 @@ type FetchedItem struct {
 	VideoID       VideoID
 	AddedAt       time.Time
 	PrivacyStatus PrivacyStatus
+	// YouTube が返したアイテムのタイトルと status.privacyStatus。PrivacyStatus を
+	// どう判定したかをログで確かめるためだけに持つ
+	Title            string
+	RawPrivacyStatus string
 }
 
 // VideoSync は、YouTube から取得したアイテムの公開状態を保存済みの動画に反映した結果。
@@ -79,6 +83,42 @@ func (s *VideoSync) ApplyDetails(details []*Video) {
 		video.InitMilestone()
 		s.changed[d.YoutubeID] = video
 	}
+}
+
+// RestoreWatchable は、Hidden のうち videos のエンドポイントが見られる状態で
+// 返した動画のイベントを Hidden から除き、公開状態をその値に戻す。playlistItems の
+// エンドポイントは、公開中の動画をページ単位でまとめて削除済みとして返すことが
+// あるため。live には videos のエンドポイントから取得した動画を渡す。戻した
+// 動画を返す。
+func (s *VideoSync) RestoreWatchable(live []*Video) []*Video {
+	watchable := map[VideoID]PrivacyStatus{}
+
+	for _, v := range live {
+		if v.PrivacyStatus.Watchable() {
+			watchable[v.YoutubeID] = v.PrivacyStatus
+		}
+	}
+
+	var (
+		hidden   []*VideoHidden
+		restored []*Video
+	)
+
+	for _, e := range s.Hidden {
+		status, ok := watchable[e.Video.YoutubeID]
+		if !ok {
+			hidden = append(hidden, e)
+
+			continue
+		}
+
+		e.Video.ChangePrivacy(status)
+		restored = append(restored, e.Video)
+	}
+
+	s.Hidden = hidden
+
+	return restored
 }
 
 // ChangedVideos は保存が必要な動画を返す。
