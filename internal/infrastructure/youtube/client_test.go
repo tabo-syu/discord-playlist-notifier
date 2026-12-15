@@ -154,8 +154,8 @@ func TestFetchPlaylistItems(t *testing.T) {
 				},
 			},
 			want: []*library.FetchedItem{
-				{ItemID: "1", VideoID: "a", AddedAt: time.Date(2026, time.October, 18, 3, 4, 5, 0, time.UTC), PrivacyStatus: library.PrivacyPublic},
-				{ItemID: "2", VideoID: "b", AddedAt: time.Date(2026, time.October, 18, 6, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyPublic},
+				{ItemID: "1", VideoID: "a", AddedAt: time.Date(2026, time.October, 18, 3, 4, 5, 0, time.UTC), PrivacyStatus: library.PrivacyPublic, Title: "a", RawPrivacyStatus: "public"},
+				{ItemID: "2", VideoID: "b", AddedAt: time.Date(2026, time.October, 18, 6, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyPublic, Title: "b", RawPrivacyStatus: "public"},
 			},
 			wantRequests: []string{
 				"/playlistItems maxResults=50 part=snippet,status playlistId=PL",
@@ -175,14 +175,14 @@ func TestFetchPlaylistItems(t *testing.T) {
 				]}`)},
 			},
 			want: []*library.FetchedItem{
-				{ItemID: "1", VideoID: "a", AddedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyUnlisted},
-				{ItemID: "2", VideoID: "b", AddedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyPrivate},
+				{ItemID: "1", VideoID: "a", AddedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyUnlisted, Title: "a", RawPrivacyStatus: "unlisted"},
+				{ItemID: "2", VideoID: "b", AddedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyPrivate, Title: "b", RawPrivacyStatus: "private"},
 				// 削除された動画は privacyStatusUnspecified か、タイトル「Deleted video」で返る
-				{ItemID: "3", VideoID: "c", AddedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyDeleted},
-				{ItemID: "4", VideoID: "d", AddedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyDeleted},
+				{ItemID: "3", VideoID: "c", AddedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyDeleted, Title: "c", RawPrivacyStatus: "privacyStatusUnspecified"},
+				{ItemID: "4", VideoID: "d", AddedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyDeleted, Title: "Deleted video", RawPrivacyStatus: "public"},
 				// status が欠けているか知らない値なら公開とみなす
-				{ItemID: "5", VideoID: "e", AddedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyPublic},
-				{ItemID: "6", VideoID: "f", AddedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyPublic},
+				{ItemID: "5", VideoID: "e", AddedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyPublic, Title: "e"},
+				{ItemID: "6", VideoID: "f", AddedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyPublic, Title: "f", RawPrivacyStatus: "unknown"},
 			},
 			wantRequests: []string{
 				"/playlistItems maxResults=50 part=snippet,status playlistId=PL",
@@ -264,7 +264,8 @@ func TestFetchVideoDetails(t *testing.T) {
 						"id": "a",
 						"snippet": {"title": "夜に駆ける", "publishedAt": "2019-12-15T00:00:00Z", "channelId": "UC1", "channelTitle": "YOASOBI", "tags": ["J-Pop"], "categoryId": "10", "liveBroadcastContent": "none"},
 						"contentDetails": {"duration": "PT4M21S"},
-						"statistics": {"viewCount": "1234", "likeCount": "56", "commentCount": "7"}
+						"statistics": {"viewCount": "1234", "likeCount": "56", "commentCount": "7"},
+						"status": {"privacyStatus": "unlisted"}
 					},
 					{
 						"id": "b",
@@ -274,12 +275,12 @@ func TestFetchVideoDetails(t *testing.T) {
 				]}`)},
 			},
 			want: []*library.VideoDetails{
-				{VideoID: "a", Title: "夜に駆ける", Views: 1234, Likes: 56, Comments: 7, PublishedAt: time.Date(2019, time.December, 15, 0, 0, 0, 0, time.UTC), Duration: 4*time.Minute + 21*time.Second, Tags: []string{"J-Pop"}, CategoryID: "10", ChannelID: "UC1", ChannelTitle: "YOASOBI"},
-				// statistics が欠けていれば、再生数は 0 とみなす
-				{VideoID: "b", Title: "群青", PublishedAt: time.Date(2020, time.September, 1, 0, 0, 0, 0, time.UTC), Duration: 26 * time.Hour, ChannelID: "UC1", ChannelTitle: "YOASOBI"},
+				{VideoID: "a", Title: "夜に駆ける", Views: 1234, Likes: 56, Comments: 7, PublishedAt: time.Date(2019, time.December, 15, 0, 0, 0, 0, time.UTC), Duration: 4*time.Minute + 21*time.Second, Tags: []string{"J-Pop"}, CategoryID: "10", ChannelID: "UC1", ChannelTitle: "YOASOBI", PrivacyStatus: library.PrivacyUnlisted},
+				// statistics が欠けていれば再生数は 0、status が欠けていれば公開とみなす
+				{VideoID: "b", Title: "群青", PublishedAt: time.Date(2020, time.September, 1, 0, 0, 0, 0, time.UTC), Duration: 26 * time.Hour, ChannelID: "UC1", ChannelTitle: "YOASOBI", PrivacyStatus: library.PrivacyPublic},
 			},
 			wantRequests: []string{
-				"/videos id=a,b maxResults=2 part=id,snippet,contentDetails,statistics",
+				"/videos id=a,b maxResults=2 part=id,snippet,contentDetails,statistics,status",
 			},
 		},
 		{
@@ -291,10 +292,10 @@ func TestFetchVideoDetails(t *testing.T) {
 				]}`)},
 			},
 			want: []*library.VideoDetails{
-				{VideoID: "live", Title: "配信", PublishedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC)},
+				{VideoID: "live", Title: "配信", PublishedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyPublic},
 			},
 			wantRequests: []string{
-				"/videos id=live maxResults=1 part=id,snippet,contentDetails,statistics",
+				"/videos id=live maxResults=1 part=id,snippet,contentDetails,statistics,status",
 			},
 		},
 		{
@@ -306,10 +307,10 @@ func TestFetchVideoDetails(t *testing.T) {
 				]}`)},
 			},
 			want: []*library.VideoDetails{
-				{VideoID: "a", Title: "a", PublishedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC)},
+				{VideoID: "a", Title: "a", PublishedAt: time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC), PrivacyStatus: library.PrivacyPublic},
 			},
 			wantRequests: []string{
-				"/videos id=a maxResults=1 part=id,snippet,contentDetails,statistics",
+				"/videos id=a maxResults=1 part=id,snippet,contentDetails,statistics,status",
 			},
 		},
 		{
@@ -323,8 +324,8 @@ func TestFetchVideoDetails(t *testing.T) {
 			},
 			want: nil,
 			wantRequests: []string{
-				"/videos id=" + joined(numbered[library.VideoID]("v", 50)) + " maxResults=50 part=id,snippet,contentDetails,statistics",
-				"/videos id=v51 maxResults=1 part=id,snippet,contentDetails,statistics",
+				"/videos id=" + joined(numbered[library.VideoID]("v", 50)) + " maxResults=50 part=id,snippet,contentDetails,statistics,status",
+				"/videos id=v51 maxResults=1 part=id,snippet,contentDetails,statistics,status",
 			},
 		},
 	}

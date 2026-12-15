@@ -163,3 +163,46 @@ func TestFullSyncDue(t *testing.T) {
 		})
 	}
 }
+
+func TestVideoSyncRestoreWatchable(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		fetched     []*library.FetchedItem
+		live        []*library.VideoDetails
+		want        []*library.Video
+		wantHidden  []*library.VideoHidden
+		wantChanged []*library.Video
+	}{
+		{
+			name:        "videos のエンドポイントが返した動画は、Hidden から除いてその公開状態に戻す",
+			fetched:     []*library.FetchedItem{fetched("1", "a", library.PrivacyDeleted)},
+			live:        []*library.VideoDetails{{VideoID: "a", PrivacyStatus: library.PrivacyUnlisted}},
+			want:        []*library.Video{video("a", library.PrivacyUnlisted, 0)},
+			wantChanged: []*library.Video{video("a", library.PrivacyUnlisted, 0)},
+		},
+		{
+			name:        "videos のエンドポイントが返さなかった動画は、Hidden に残す",
+			fetched:     []*library.FetchedItem{fetched("1", "a", library.PrivacyDeleted)},
+			live:        []*library.VideoDetails{},
+			wantHidden:  []*library.VideoHidden{{Video: video("a", library.PrivacyDeleted, 0)}},
+			wantChanged: []*library.Video{video("a", library.PrivacyDeleted, 0)},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := library.SyncVideos(tt.fetched, map[library.VideoID]*library.Video{
+				"a": video("a", library.PrivacyPublic, 0),
+			})
+
+			got := s.RestoreWatchable(tt.live)
+
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.wantHidden, s.Hidden)
+			assert.ElementsMatch(t, tt.wantChanged, s.ChangedVideos())
+		})
+	}
+}

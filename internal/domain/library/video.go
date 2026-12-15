@@ -103,7 +103,7 @@ func (v *Video) UpdateMilestone() *MilestoneReached {
 
 // VideoDetails は取得元から取得した動画の詳細。動画（Video）の状態を決めるのは
 // ドメインなので、取得元はエンティティではなくこの値を返し、Video.ApplyDetails が
-// コピーする。公開状態はプレイリストのアイテム（FetchedItem）から取るので持たない。
+// コピーする。
 type VideoDetails struct {
 	VideoID     VideoID
 	Title       string
@@ -119,4 +119,9 @@ type VideoDetails struct {
 	Duration   time.Duration
 	Tags       []string
 	CategoryID CategoryID
+	// 取得元が返した公開状態。返さなかったときは公開とみなす。動画の公開状態は
+	// プレイリストのアイテム（FetchedItem）から取るので Video.ApplyDetails は
+	// コピーせず、見られなくなった動画を確かめるとき（VideoSync.RestoreWatchable）
+	// だけ使う
+	PrivacyStatus PrivacyStatus
 }

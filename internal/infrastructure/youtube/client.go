@@ -124,12 +124,18 @@ func (c *client) FetchPlaylistItems(id library.PlaylistID) ([]*library.FetchedIt
 				return nil, fmt.Errorf("failed to parse playlist item publish time: %w", err)
 			}
 
-			items = append(items, &library.FetchedItem{
+			fetched := &library.FetchedItem{
 				ItemID:        library.ItemID(item.Id),
 				VideoID:       library.VideoID(item.Snippet.ResourceId.VideoId),
 				AddedAt:       addedAt,
 				PrivacyStatus: itemPrivacy(item),
-			})
+				Title:         item.Snippet.Title,
+			}
+			if item.Status != nil {
+				fetched.RawPrivacyStatus = item.Status.PrivacyStatus
+			}
+
+			items = append(items, fetched)
 		}
 
 		nextPageToken = page.NextPageToken
@@ -147,7 +153,7 @@ func (c *client) FetchVideoDetails(ids []library.VideoID) ([]*library.VideoDetai
 	var details []*library.VideoDetails
 
 	for _, batch := range batches(ids) {
-		res, err := c.youtube.Videos.List([]string{"id", "snippet", "contentDetails", "statistics"}).
+		res, err := c.youtube.Videos.List([]string{"id", "snippet", "contentDetails", "statistics", "status"}).
 			MaxResults(int64(len(batch))).
 			Id(batch...).Do()
 		if err != nil {
@@ -173,6 +179,11 @@ func (c *client) FetchVideoDetails(ids []library.VideoID) ([]*library.VideoDetai
 				ChannelTitle: v.Snippet.ChannelTitle,
 				Tags:         v.Snippet.Tags,
 				CategoryID:   library.CategoryID(v.Snippet.CategoryId),
+				// 見られなくなった動画を確かめるのに使う（LibraryService.confirmHidden）
+				PrivacyStatus: library.PrivacyPublic,
+			}
+			if v.Status != nil && v.Status.PrivacyStatus != "" {
+				d.PrivacyStatus = library.PrivacyStatus(v.Status.PrivacyStatus)
 			}
 			// ライブ配信中・配信予定の動画は配信開始からの時間を返し、
 			// それは動画の長さではない
