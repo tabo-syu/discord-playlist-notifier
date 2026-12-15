@@ -172,6 +172,8 @@ func TestLibraryServiceSync(t *testing.T) {
 					"a": video("a", library.PrivacyPublic, 0, 0),
 				}, nil)
 				m.videos.EXPECT().Find([]library.VideoID(nil)).Return(map[library.VideoID]*library.Video{}, nil)
+				// videos のエンドポイントも返さないので、見られなくなったものとして扱う
+				m.youtube.EXPECT().FetchVideos([]library.VideoID{"a"}).Return([]*library.Video{}, []*library.Channel{}, nil)
 				saved := m.playlists.EXPECT().Save(playlist("PL",
 					item("PL", "1", "a", hoursAgo(2)),
 				)).Return(nil).Call
@@ -201,6 +203,74 @@ func TestLibraryServiceSync(t *testing.T) {
 			},
 		},
 		{
+			name: "削除済みとして返ったアイテムでも、videos のエンドポイントが返した動画は報告せず、公開状態を戻す",
+			setup: func(m *deps) {
+				m.subscriptions.EXPECT().FindAll().Return([]*subscription.Subscription{
+					sub(1, "PL", "ch", "PL", lastNotified),
+				}, nil)
+				m.youtube.EXPECT().FetchPlaylistMetas(library.PlaylistID("PL")).Return(map[library.PlaylistID]*library.PlaylistMeta{
+					"PL": {YoutubeID: "PL", Title: "タイトル", ItemCount: 1},
+				}, nil)
+				m.playlists.EXPECT().Find(library.PlaylistID("PL")).Return(playlist("PL",
+					item("PL", "1", "a", hoursAgo(2)),
+				), nil)
+				m.youtube.EXPECT().FetchPlaylistItems(library.PlaylistID("PL")).Return([]*library.FetchedItem{
+					fetched("1", "a", hoursAgo(2), library.PrivacyDeleted),
+				}, nil)
+				m.videos.EXPECT().FindInPlaylists(library.PlaylistID("PL")).Return(map[library.VideoID]*library.Video{
+					"a": video("a", library.PrivacyPublic, 0, 0),
+				}, nil)
+				m.videos.EXPECT().Find([]library.VideoID(nil)).Return(map[library.VideoID]*library.Video{}, nil)
+				m.youtube.EXPECT().FetchVideos([]library.VideoID{"a"}).Return([]*library.Video{
+					{YoutubeID: "a", Title: "a", PrivacyStatus: library.PrivacyPublic},
+				}, []*library.Channel{}, nil)
+				m.playlists.EXPECT().Save(playlist("PL",
+					item("PL", "1", "a", hoursAgo(2)),
+				)).Return(nil)
+				m.videos.EXPECT().Save([]*library.Video{
+					video("a", library.PrivacyPublic, 0, 0),
+				}).Return(nil)
+			},
+			want: &published{
+				synced: []*library.PlaylistSynced{
+					{
+						Snapshot: &library.Snapshot{
+							Playlist: playlist("PL",
+								item("PL", "1", "a", hoursAgo(2)),
+							),
+							Title: "タイトル",
+							Videos: map[library.VideoID]*library.Video{
+								"a": video("a", library.PrivacyPublic, 0, 0),
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "見られなくなった動画を確かめられなかったプレイリストは、保存せず、イベントを発行しない",
+			setup: func(m *deps) {
+				m.subscriptions.EXPECT().FindAll().Return([]*subscription.Subscription{
+					sub(1, "PL", "ch", "PL", lastNotified),
+				}, nil)
+				m.youtube.EXPECT().FetchPlaylistMetas(library.PlaylistID("PL")).Return(map[library.PlaylistID]*library.PlaylistMeta{
+					"PL": {YoutubeID: "PL", Title: "タイトル", ItemCount: 1},
+				}, nil)
+				m.playlists.EXPECT().Find(library.PlaylistID("PL")).Return(playlist("PL",
+					item("PL", "1", "a", hoursAgo(2)),
+				), nil)
+				m.youtube.EXPECT().FetchPlaylistItems(library.PlaylistID("PL")).Return([]*library.FetchedItem{
+					fetched("1", "a", hoursAgo(2), library.PrivacyDeleted),
+				}, nil)
+				m.videos.EXPECT().FindInPlaylists(library.PlaylistID("PL")).Return(map[library.VideoID]*library.Video{
+					"a": video("a", library.PrivacyPublic, 0, 0),
+				}, nil)
+				m.videos.EXPECT().Find([]library.VideoID(nil)).Return(map[library.VideoID]*library.Video{}, nil)
+				m.youtube.EXPECT().FetchVideos([]library.VideoID{"a"}).Return(nil, nil, errMock)
+			},
+			want: &published{},
+		},
+		{
 			name: "プレイリストの保存に失敗したら、動画を保存せず、イベントを発行しない",
 			setup: func(m *deps) {
 				m.subscriptions.EXPECT().FindAll().Return([]*subscription.Subscription{
@@ -219,6 +289,8 @@ func TestLibraryServiceSync(t *testing.T) {
 					"a": video("a", library.PrivacyPublic, 0, 0),
 				}, nil)
 				m.videos.EXPECT().Find([]library.VideoID(nil)).Return(map[library.VideoID]*library.Video{}, nil)
+				// videos のエンドポイントも返さないので、見られなくなったものとして扱う
+				m.youtube.EXPECT().FetchVideos([]library.VideoID{"a"}).Return([]*library.Video{}, []*library.Channel{}, nil)
 				m.playlists.EXPECT().Save(playlist("PL",
 					item("PL", "1", "a", hoursAgo(2)),
 				)).Return(errMock)
@@ -244,6 +316,8 @@ func TestLibraryServiceSync(t *testing.T) {
 					"a": video("a", library.PrivacyPublic, 0, 0),
 				}, nil)
 				m.videos.EXPECT().Find([]library.VideoID(nil)).Return(map[library.VideoID]*library.Video{}, nil)
+				// videos のエンドポイントも返さないので、見られなくなったものとして扱う
+				m.youtube.EXPECT().FetchVideos([]library.VideoID{"a"}).Return([]*library.Video{}, []*library.Channel{}, nil)
 				m.playlists.EXPECT().Save(playlist("PL",
 					item("PL", "1", "a", hoursAgo(2)),
 				)).Return(nil)
