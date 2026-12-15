@@ -61,7 +61,7 @@
 | アイテム | `library.PlaylistItem`・`library.ItemID` | プレイリストの 1 項目。同じ動画を 2 回追加すれば 2 つのアイテムになる。アイテムの ID は動画の ID とは別 |
 | 動画 | `library.Video`・`library.VideoID` | YouTube の動画の、わかっている最新の状態。動画ごとに 1 つで、複数のプレイリストで共有する |
 | 詳細 | `library.VideoDetails`・`Video.DetailsFetched`・`HasDetails` | 動画のタイトル・再生数・投稿された時刻・チャンネルなど。一度でも取得したかを `DetailsFetched` で覚え、見られなくなっても消さない |
-| 公開状態 | `library.PrivacyStatus` | 公開・限定公開・非公開・削除。動画の詳細からではなく、アイテムから取る |
+| 公開状態 | `library.PrivacyStatus` | 公開・限定公開・非公開・削除。動画の詳細からではなく、アイテムから取る。アイテムが見られなくなったと返した動画だけ、詳細の公開状態（`VideoDetails.PrivacyStatus`）で確かめ、視聴できれば戻す（`VideoSync.RestoreWatchable`） |
 | 視聴できる | `PrivacyStatus.Watchable` | 公開状態が公開か限定公開であること |
 | 観られる（見せてよい） | `Video.Available` | 詳細を取得済みで、視聴できること。ユーザーに見せる動画はこれだけ |
 | 見られなくなる | `PrivacyStatus.Hidden`・`library.VideoHidden` | 観られた動画が非公開か削除になること |
