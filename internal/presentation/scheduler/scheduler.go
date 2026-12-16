@@ -31,8 +31,10 @@ func (s *scheduler) Start() error {
 	}
 	immediately := gocron.WithStartAt(gocron.WithStartImmediately())
 
-	add(gocron.DurationJob(5*time.Minute), "Notify", s.notification.NotifyUpdates, immediately)
-	add(gocron.DurationJob(6*time.Hour), "RefreshVideos", s.notification.RefreshVideos)
+	// 同期と再生数の更新で起きたこと（新着・非公開・節目）は、ドメインイベントとして
+	// 購読したハンドラ（cmd/bot/main.go で登録）が通知する
+	add(gocron.DurationJob(5*time.Minute), "Notify", s.library.Sync, immediately)
+	add(gocron.DurationJob(6*time.Hour), "RefreshVideos", s.library.RefreshVideos)
 	add(gocron.CronJob(WRAPPED_CRON, false), "Wrapped", s.notification.PostWrapped)
 	add(gocron.DailyJob(1, gocron.NewAtTimes(gocron.NewAtTime(PICK_HOUR, 0, 0))), "Pick", s.notification.PostPicks)
 	// 新しい DB でも名前がそろうように、起動直後にも実行する
