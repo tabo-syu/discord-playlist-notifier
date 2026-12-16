@@ -100,12 +100,12 @@ func SyncVideos(fetched []*FetchedItem, videos map[VideoID]*Video) *VideoSync {
 }
 
 // ApplyDetails は取得した詳細を NeedDetails の動画にコピーする。
-func (s *VideoSync) ApplyDetails(details []*Video) {
+func (s *VideoSync) ApplyDetails(details []*VideoDetails) {
 	for _, d := range details {
-		video := s.Videos[d.YoutubeID]
+		video := s.Videos[d.VideoID]
 		video.ApplyDetails(d)
 		video.InitMilestone()
-		s.changed[d.YoutubeID] = video
+		s.changed[d.VideoID] = video
 	}
 }
 
@@ -114,12 +114,12 @@ func (s *VideoSync) ApplyDetails(details []*Video) {
 // エンドポイントは、公開中の動画をページ単位でまとめて削除済みとして返すことが
 // あるため。live には videos のエンドポイントから取得した動画を渡す。戻した
 // 動画を返す。
-func (s *VideoSync) RestoreWatchable(live []*Video) []*Video {
+func (s *VideoSync) RestoreWatchable(live []*VideoDetails) []*Video {
 	watchable := map[VideoID]PrivacyStatus{}
 
-	for _, v := range live {
-		if v.PrivacyStatus.Watchable() {
-			watchable[v.YoutubeID] = v.PrivacyStatus
+	for _, d := range live {
+		if d.PrivacyStatus.Watchable() {
+			watchable[d.VideoID] = d.PrivacyStatus
 		}
 	}
 

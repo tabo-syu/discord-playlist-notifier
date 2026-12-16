@@ -74,14 +74,14 @@ func TestVideoSyncApplyDetails(t *testing.T) {
 	tests := []struct {
 		name        string
 		fetched     []*library.FetchedItem
-		details     []*library.Video
+		details     []*library.VideoDetails
 		want        map[library.VideoID]*library.Video
 		wantChanged []*library.Video
 	}{
 		{
 			name:    "詳細をコピーし、今の再生数の節目を記録する",
 			fetched: []*library.FetchedItem{fetched("1", "a", library.PrivacyPublic)},
-			details: []*library.Video{{YoutubeID: "a", Title: "曲", Views: 250_000}},
+			details: []*library.VideoDetails{{VideoID: "a", Title: "曲", Views: 250_000}},
 			want: map[library.VideoID]*library.Video{
 				"a": {
 					YoutubeID:      "a",
@@ -170,7 +170,7 @@ func TestVideoSyncRestoreWatchable(t *testing.T) {
 	tests := []struct {
 		name        string
 		fetched     []*library.FetchedItem
-		live        []*library.Video
+		live        []*library.VideoDetails
 		want        []*library.Video
 		wantHidden  []*library.VideoHidden
 		wantChanged []*library.Video
@@ -178,14 +178,14 @@ func TestVideoSyncRestoreWatchable(t *testing.T) {
 		{
 			name:        "videos のエンドポイントが返した動画は、Hidden から除いてその公開状態に戻す",
 			fetched:     []*library.FetchedItem{fetched("1", "a", library.PrivacyDeleted)},
-			live:        []*library.Video{video("a", library.PrivacyUnlisted, 0)},
+			live:        []*library.VideoDetails{{VideoID: "a", PrivacyStatus: library.PrivacyUnlisted}},
 			want:        []*library.Video{video("a", library.PrivacyUnlisted, 0)},
 			wantChanged: []*library.Video{video("a", library.PrivacyUnlisted, 0)},
 		},
 		{
 			name:        "videos のエンドポイントが返さなかった動画は、Hidden に残す",
 			fetched:     []*library.FetchedItem{fetched("1", "a", library.PrivacyDeleted)},
-			live:        []*library.Video{},
+			live:        []*library.VideoDetails{},
 			wantHidden:  []*library.VideoHidden{{Video: video("a", library.PrivacyDeleted, 0)}},
 			wantChanged: []*library.Video{video("a", library.PrivacyDeleted, 0)},
 		},
