@@ -18,12 +18,22 @@ paths:
   削除済みの動画を返さないためです。
 - ただしアイテムは、公開中の動画をページ単位でまとめて削除済み（タイトル `Deleted video` か
   `privacyStatusUnspecified`）として返すことがあります。見られなくなった動画は通知の前に
-  `videos.list` で確かめ、返ってきた動画は `Sync.RestoreWatchable` で公開状態を戻します。
+  `videos.list` で確かめ、返ってきた動画は `VideoSync.RestoreWatchable` で公開状態を戻します。
 - `Sync` は `FULL_SYNC_INTERVAL` 以内でアイテム数が変わらなければ全件取得を省き、`videos.list` は
   詳細を持っていない動画の分だけ呼びます。全件取得の状態はメモリにあるので、再起動直後は全件
   取得します。
 - `Sync` と `RefreshVideos` は同じ `videos` を書き換えるので、`LibraryService` の mutex で
   直列化しています。
+- 同期の突き合わせは 2 つに分かれます。アイテムは `Playlist.Reconcile`（集約のメソッド）、
+  動画の公開状態と詳細を取る動画の選択は `library.SyncVideos`（複数の `Video` をまとめて見る
+  ドメインサービス）です。
+- 同期では `PlaylistRepository.Save` を `VideoRepository.Save` より先に呼びます。動画の保存に
+  失敗してもその回はエラーになり、次の全件取得で公開状態の変化と新しい動画をもう一度検知します。
+  逆の順にすると、非公開になった通知が失われることがあります。同じ回に同期した別のプレイリストにも
+  同じ動画があって、そちらで公開状態を保存できたときは、失敗したプレイリストのチャンネルには
+  通知されません（1 つのトランザクションだったときからある制限です）。
+- `PlaylistRepository.Save` はプレイリストを丸ごと受け取り、DB の行と `item_id` で比べて、
+  外れたアイテムを削除し増えたアイテムを追加します（残ったアイテムの行は書き換えません）。
 
 ## YouTube API のレスポンス
 
