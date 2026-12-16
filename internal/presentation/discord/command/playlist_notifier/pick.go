@@ -5,13 +5,13 @@ import (
 	"fmt"
 
 	"github.com/bwmarrin/discordgo"
-	"github.com/tabo-syu/discord-playlist-notifier/internal/domain"
+
 	"github.com/tabo-syu/discord-playlist-notifier/internal/domain/guild"
 	"github.com/tabo-syu/discord-playlist-notifier/internal/domain/library"
 	"github.com/tabo-syu/discord-playlist-notifier/internal/domain/subscription"
 )
 
-// Choice value to stop posting, since Discord does not allow an empty value
+// Discord は空の値を許さないので、投稿をやめるための選択肢の値
 const PICK_OFF = "off"
 
 var (
@@ -31,7 +31,7 @@ var (
 	pickSubCommand = &discordgo.ApplicationCommandOption{
 		Type:        discordgo.ApplicationCommandOptionSubCommand,
 		Name:        "pick",
-		Description: "プレイリストからランダムに選んだ一曲を、決まった間隔で投稿するか設定します。",
+		Description: "プレイリストからランダムに選んだ一本を、決まった間隔で投稿するか設定します。",
 		Options: []*discordgo.ApplicationCommandOption{
 			playlistIdOption,
 			pickIntervalOption,
@@ -40,28 +40,34 @@ var (
 )
 
 func (c *PlaylistNotifier) pick(guildId string, playlistId string, choice string) string {
+	id, err := library.ParsePlaylistID(playlistId)
+	if err != nil {
+		return INVALID_PLAYLIST_ID_MESSAGE
+	}
+
 	interval := subscription.PickInterval(choice)
 	if choice == PICK_OFF {
 		interval = subscription.PickNone
 	}
 
-	err := c.subscriptions.SetPickInterval(guild.DiscordID(guildId), library.PlaylistID(playlistId), interval)
+	err = c.subscriptions.SetPickInterval(guild.DiscordID(guildId), id, interval)
 	switch {
-	case errors.Is(err, domain.ErrDBRecordNotFound):
+	case errors.Is(err, subscription.ErrNotSubscribed):
 		return "通知登録されていないプレイリストです。"
 	case err != nil:
 		return "エラー！システムに問題があります！"
 	}
 
-	url := fmt.Sprintf("https://www.youtube.com/playlist?list=%s", playlistId)
+	url := fmt.Sprintf("https://www.youtube.com/playlist?list=%s", id)
+
 	switch interval {
 	case subscription.PickDaily:
-		return "毎日 12:00 に「今日の一曲」を投稿します！\n" + url
+		return "毎日 12:00 に「今日の一本」を投稿します！\n" + url
 	case subscription.PickWeekly:
-		return "毎週月曜の 12:00 に「今週の一曲」を投稿します！\n" + url
+		return "毎週月曜の 12:00 に「今週の一本」を投稿します！\n" + url
 	case subscription.PickMonthly:
-		return "毎月 1 日の 12:00 に「今月の一曲」を投稿します！\n" + url
+		return "毎月 1 日の 12:00 に「今月の一本」を投稿します！\n" + url
 	default:
-		return "一曲の投稿をやめました。\n" + url
+		return "一本の投稿をやめました。\n" + url
 	}
 }

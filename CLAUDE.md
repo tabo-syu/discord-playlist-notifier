@@ -1,6 +1,13 @@
 # CLAUDE.md
 
-このリポジトリで作業する AI アシスタント向けのガイドです。
+このリポジトリで作業する AI アシスタント向けのガイドです。人向けの説明（機能、データの
+ライフサイクル、トラブルシューティング）は `README.md` にあります。
+
+<!--
+メンテナー向け: このファイルは毎回のセッションで全文が読み込まれるので、200 行未満に保つ。
+一部のディレクトリにだけ関係する内容は .claude/rules/ に paths 付きで書く。
+「この行を消したら Claude が間違えるか？」で残すかを決める。
+-->
 
 ## このプロジェクトについて
 
@@ -13,322 +20,239 @@ Discord のテキストチャンネルに Embed を投稿する Discord ボッ�
 
 ## コマンド
 
+変更を終えたら `go tool task check`（build・go mod tidy のずれ・lint・test）を通してから
+完了と報告します。Docker が使えないときは
+`go build ./... && go tool task lint && go tool task test:short` を実行し、DB のテストを
+飛ばしたことを報告に書きます。
+
 ```bash
-# ビルド / 静的チェック（テストスイートは存在しない。「テスト」の節を参照）
-go build ./...
-go vet ./...
-gofmt -l .          # 何も出力されないこと
+go tool task fmt          # gofumpt + goimports で整形する
+go tool task lint         # golangci-lint（.golangci.yml）
+go tool task lint:fix     # 空行など、自動で直せる指摘を直す（fmt では直らない）
+go tool task test         # Testcontainers で PostgreSQL を立てるので Docker が必要
+go tool task test:short   # Docker なしで、DB のテストだけ飛ばす
+go tool task check        # コミット前はこれ
+go tool task mock         # インターフェースを変えたら mock を生成し直す
+go tool task hooks        # lefthook の Git フックを入れる（clone したら 1 回だけ）
 
-# スタック全体（ボット + PostgreSQL）を起動する。通常はこちらを使う
-cp .env.example .env   # コピー後、実際の値を記入する
-docker compose up -d
-docker compose logs -f bot
-
-# ボットを直接実行する。到達可能な PostgreSQL と、シェルにエクスポートされた
-# 全ての環境変数が必要（アプリは .env を読み込まない。「設定」の節を参照）
-go run cmd/server/main.go
+# スタック全体（マイグレーション + ボット + MCP サーバー + PostgreSQL）を起動する。通常はこちら
+cp .env.example .env && docker compose up -d && docker compose logs -f bot mcp
 ```
 
-Makefile、CI ワークフロー、golangci-lint の設定ファイルはいずれもリポジトリに
-ありません。devcontainer が VS Code の設定として `go.lintTool: golangci-lint` を
-指定しているだけなので、lint はエディタ側の機能であり、どこでも強制されていません。
+- Task・mockery・lefthook は `go.mod` の `tool`、golangci-lint は `Taskfile.yml` の
+  `go run ...@v2.15.0` で版を固定しているので、インストールは要りません。CI はありません。
+- lefthook はコミット前に整形・tidy・lint、プッシュ前に `go tool task test` を実行します。
+  Claude Code の hook（`.claude/settings.json`）が、セッションの開始時に lefthook を入れ、
+  フックを飛ばすコマンド（`--no-verify`、`LEFTHOOK=0` など）を止めます。
 
 ## アーキテクチャ
 
-DDD でよく用いられるレイヤードアーキテクチャです。依存は外側から内側への
-一方向で、`domain` は他のどのレイヤも import しません（GORM のタグだけは
-domain のモデルに残しています）。
+DDD のレイヤードアーキテクチャです。依存は外側から内側への一方向で、depguard が
+強制します（`domain` は他のレイヤと GORM を、`application` は `infrastructure` と `presentation` を
+import しない。`internal/mocks` はテストからだけ import する）。
 
 ```
-cmd/server/main.go                   コンポジションルート — 全ての組み立てと依存注入
-        │
-        ├── internal/presentation/           外界との入出力（ユーザーに見える日本語はここだけ）
-        │       ├── discord/                 Discord ゲートウェイ: セッション、イベント、コマンドの登録
-        │       │     └── command/           コマンド定義とハンドラ
-        │       ├── scheduler/               gocron でユースケースを定期実行する
-        │       ├── notifier/                application.Notifier の実装: Embed を組み立てて投稿
-        │       ├── mcpserver/               読み取り専用の MCP サーバー（claude-bot などの外部クライアント向け）
-        │       └── view/                    コマンドと定期投稿で共有する文言の整形
-        │
-        ├── internal/infrastructure/         ドメインが宣言したインターフェースの実装
-        │       ├── persistence/             リポジトリの GORM 実装とマイグレーション
-        │       └── youtube/                 library.YouTube の YouTube Data API v3 実装
-        │
-        ├── internal/application/            ユースケース（リポジトリから集約を読み、ドメインに判断させ、保存する）
-        │
-        ├── internal/domain/                 ドメインモデル（集約ごとのパッケージ）
-        │       ├── guild/                   ボットが参加しているサーバー
-        │       ├── subscription/            サーバーごとのプレイリストの通知設定
-        │       ├── library/                 プレイリストの中身（アイテムと動画）。全サーバーで共有
-        │       ├── notification/            どのチャンネルに何を通知するかを決めるドメインサービス
-        │       └── errors.go                センチネルエラー（package domain）
-        │
-        └── internal/env/                    プロセスの環境変数
+cmd/bot/main.go              ボットのコンポジションルート — 全ての組み立てと依存注入
+cmd/mcp/main.go              MCP サーバーのコンポジションルート（読み取りに要るものだけ）
+cmd/migrate/main.go          スキーマを更新して終了する（persistence.Migrate）
+internal/presentation/       外界との入出力（discord・scheduler・notifier・mcpserver・view）。ユーザーに見える日本語はここだけ
+internal/infrastructure/     ドメイン・application が宣言したインターフェースの実装（persistence・youtube）
+internal/application/        ユースケース（リポジトリから集約を読み、ドメインに判断させ、保存する）
+internal/domain/             集約（またはそのまとまり）ごとのパッケージ（guild・subscription・library・notification）
+internal/env/                プロセスの環境変数
+internal/mocks/              mockery が生成した mock（手で編集しない）
 ```
 
-アプリを駆動する経路は独立して 3 つあります。
+アプリを駆動する経路は 3 つです。
 
-1. **対話的な経路** — Discord ゲートウェイのイベント → `presentation/discord` →
-   `application`（`GuildService`、`SubscriptionService`、`LibraryService`）→ リポジトリ
-2. **定期実行の経路** — `presentation/scheduler` が `application.NotificationService`
-   のメソッドを呼ぶ → リポジトリと `LibraryService` → `application.Notifier`
-   （実装は `presentation/notifier`）が Discord に投稿。
-   5 分ごとに `NotifyUpdates`、6 時間ごとに `RefreshVideos`（再生数などの更新と
-   節目の通知）、毎日 12:00 に `PostPicks`、12/31 21:00 に `PostWrapped` が動きます
-3. **MCP の経路** — 外部のクライアントが MCP のツールを呼ぶ → `presentation/mcpserver`
-   → `application.QueryService` → リポジトリ（読み取りのみ）
+1. **対話的な経路** — Discord のイベント → `presentation/discord` → `GuildService`・
+   `SubscriptionService`・`LibraryService` → リポジトリ
+2. **定期実行の経路** — `presentation/scheduler` → `LibraryService`（`Sync`・`RefreshVideos`）が
+   保存した後に、起きたこと（ドメインイベント）を `EventPublisher` に発行 → 購読したハンドラ。
+   同期の結果（`PlaylistSynced`）は `NotificationService.TakeNewVideos` が受けて通知設定を進め、
+   `VideosAdded` を発行する。非公開・節目・新着は `NotificationHandlers` →
+   `application.Notifier`（実装は `presentation/notifier`）が Discord に投稿。
+   年末のまとめとピックはイベントではなく、スケジューラが呼ぶ `NotificationService` が直接 `Notifier` を呼ぶ
+3. **MCP の経路** — 外部のクライアント → `presentation/mcpserver` → `QueryService`（読み取りのみ）
 
 ### ドメインモデル
 
-集約は互いに **ID でのみ参照**します（`Subscription.GuildID`、
-`Subscription.YoutubeID`）。GORM の関連付け（`Guild.Playlists` など）は
-使いません。
-
-- ID や状態は値オブジェクト（独自の型）です: `guild.DiscordID`、
-  `subscription.ChannelID`、`subscription.PickInterval`、`library.PlaylistID`、
-  `library.VideoID`、`library.ItemID`、`library.PrivacyStatus`、`library.ViewCount`。
-  文字列との変換は境界（コマンドハンドラ、`infrastructure`）で行います。
-- フィールドは GORM のために公開していますが、**状態を変える操作はメソッドに
-  まとめ、直接代入しません**（`Subscription.MarkNotified`、`Rename`、
-  `ChangePickInterval`、`Video.ChangePrivacy`、`ApplyDetails`、`UpdateMilestone` など）。
-- 各モデルは `TableName()` でテーブル名を固定しています。`subscription.Subscription`
-  は以前 `Playlist` という名前だったので、テーブル名は `playlists` のままです。
-- リポジトリのインターフェースは各集約のパッケージ（`repository.go`）で宣言し、
-  外部サービスのインターフェース（`library.YouTube`）もドメイン側で宣言します。
+- 言葉（ユビキタス言語）は `docs/glossary.md`、境界づけられたコンテキスト（ボット全体で 1 つ）と
+  外のシステムとの関係は `docs/context-map.md` にあります。名前を付ける・変えるときは用語集の言葉と
+  名前の付け方の決まりに従い、新しい言葉を使うときは同じ PR で用語集に足します。「チャンネル」は
+  YouTube のチャンネルだけを指し、Discord のほうは「テキストチャンネル」と呼びます。
+- 集約は互いに ID でのみ参照します（`Subscription.GuildID`、`Subscription.YoutubeID`）。
+  GORM の関連付けは使いません。
+- `library` パッケージには集約が 5 つあります。`Playlist`（ルートが `Items` を持つ）・`Video`・
+  `Channel`・`Category`・`VideoSnapshot` で、リポジトリも集約ごとに 1 つです
+  （`library.PlaylistRepository` など）。動画は複数のプレイリストで共有するので `Playlist` の
+  一部にせず、アイテムが ID で参照します。
+- 1 つのトランザクションで変える集約は 1 つです。同期ではプレイリストと動画を別々に保存し、
+  プレイリストを先にします（理由は `LibraryService.syncPlaylist` のコメント）。複数の `Video` を
+  1 つの文でまとめて保存するのは、動画同士に不変条件がないためです。
+- 集約をまたぐ削除も 1 つのトランザクションにせず、途中で失敗しても害が残らない順に呼びます。
+  `GuildService.Unregister` は通知設定を消してからギルドを消します（理由はそのコメント）。
+- 「同じギルドに同じプレイリストは 1 つだけ」は 1 つの `Subscription` の中では確かめられない
+  （集合に対する）条件なので、集約ではなく DB の一意の部分インデックス
+  （`idx_playlists_guild_youtube`、論理削除した行を除く）で守ります。`subscription.Repository.Add` が
+  インデックスにぶつかる行を書かずに `ErrAlreadySubscribed` を返すので、登録済みかを事前に確かめません。通知設定を 1 つ引くときは
+  ギルドとプレイリストの組（`FindByGuildAndPlaylist`）で引きます。
+- ID や状態は値オブジェクト（`guild.DiscordID`、`library.VideoID` など）です。文字列との
+  変換は境界（コマンドハンドラ、`infrastructure`）で行います。
+- 人が入力した ID（Discord のコマンドと MCP のツールの引数）は、`library.ParsePlaylistID`・
+  `ParseVideoID`・`ParseChannelID` で検証してから値オブジェクトにし、型の変換
+  （`library.PlaylistID(s)`）で作りません。YouTube API の応答、Discord がイベントに入れて送ってくる
+  ID、DB から読んだ値は、発行元が正しさを保証しているので型の変換で作ります。この規約は lint で
+  強制できないので、レビューで守ります。
+- ドメインのモデルは保存の仕方を知りません。テーブルの行の形（`gorm.Model`、タグ、
+  `TableName()`）は `infrastructure/persistence/records.go` のレコードが持ち、リポジトリが
+  ドメインのモデルとの間で変換します。代理キーの `ID` をドメインに残しているのは、集約の
+  識別子として使う `Guild` と `Subscription` だけで、`library` のモデルは YouTube の ID で識別します。
+  監査用の時刻（`created_at`・`updated_at`）と論理削除（`deleted_at`）はレコードにだけあります。
+- フィールドは公開していますが、状態は直接代入せず、メソッド
+  （`Subscription.TakeNewVideos`、`Video.ChangePrivacy` など）を通して変えます。
+  動画の詳細を取得済みかは `Video.DetailsFetched`（`ApplyDetails` が立てる）で表し、タイトルが
+  空かどうかでは判断しません。
+- リポジトリと外部サービスのインターフェース（取得元の `library.Source`）は各集約の
+  パッケージで、ドメインの言葉で宣言します。`infrastructure/youtube` は YouTube との間の
+  腐敗防止層で、API の応答をドメインの値（`PlaylistMeta`・`FetchedItem`・`VideoDetails`）に
+  翻訳して返し、動画やチャンネルのエンティティは作りません（`Video.ApplyDetails`・
+  `library.ChannelsOf` がドメインで作る）。
+- 表示にしか使わない値（チャンネルのアイコン、サムネイルの URL）はドメインに置きません。
+  通知の直前に取る情報は application の出力ポート `application.LiveVideoSource`（DTO の
+  `application.LiveVideo`）で取り、サムネイルの URL は `presentation/notifier` が組み立てます。
+  判断の経緯は issue #75 にあります。
+- ドメインで起きたことは、過去形の名前のドメインイベント（`library.VideoHidden`・
+  `library.MilestoneReached`・`subscription.VideosAdded`）で表します。集約のメソッドが戻り値で
+  返し（集約には溜めない）、アプリケーションサービスがその集約を**保存できた後に**
+  `application.Publish` で配ります。ハンドラは配られたイベントをまとめて受け取り、要るものは
+  自分で読みます。通知の種類を足すときは、`NotificationHandlers` にハンドラを足して
+  `cmd/bot/main.go` で `application.Subscribe` します。判断の経緯は issue #73 にあります。
+  同期の結果（`library.PlaylistSynced`）だけは、複数の集約から組み立てるので、集約ではなく
+  `LibraryService.Sync` がプレイリストと動画を保存した後に発行します（issue #74）。
+- アプリケーションサービスは「読む → ドメインに判断させる → 保存する → イベントを配る」の順序だけを
+  持ち、業務の判断（全件取得するか `library.FullSync.Due`、見せてよい動画か `Catalog.FindVideo`、
+  まとめるものがあるか `Wrapped.Empty` など）はドメインに置きます。アプリケーションサービスは
+  互いを呼びません。読み取りの共通部分はドメインサービスの `library.Catalog`（`Playlist` と `Video` を
+  またいで読む）を共有し、書き込みの連鎖はドメインイベントでつなぎます（issue #74）。
 
 ### 依存の組み立て
 
-依存関係を構築している場所は `cmd/server/main.go` だけです。`init()` が 4 つの
-パッケージレベルのシングルトン（`sr` gocron、`db` GORM、`dc` discordgo、
-`yt` YouTube サービス）を構築し、`persistence.Migrate` でスキーマを更新します。
-失敗時は全て `log.Fatalf` で落とします。その後 `main()` が infrastructure →
-application → presentation の順に組み立て、`SIGINT` を待ってブロックします。
-新しい依存を追加する場合はここに書きます。DI コンテナや設定フレームワークの
-類はありません。スケジューラの `*time.Location`（`DB_TIMEZONE`）を、日付の
-表示や月・年の区切りに使う全ての箇所へコンストラクタで渡します。
+依存を組み立てるのは `cmd/bot/main.go` と `cmd/mcp/main.go` だけです。DI コンテナはありません。
+新しい依存もここに追加します。ドメインイベントのハンドラの登録（`application.Subscribe`）も
+`cmd/bot/main.go` で行います。
 
-### `internal/presentation/discord`
+- スキーマを更新するのは `cmd/migrate` だけで、ボットと MCP サーバーは更新しません。
+  compose では一度だけ動く `migrate` が `db` の healthcheck を待って実行し、`bot` と `mcp` は
+  `service_completed_successfully` でその完了を待ちます。`bot` だけが再起動しても
+  マイグレーションは走りません。
 
-- `server.go` — discordgo のセッションを保持し、3 つのハンドラを登録します。
-  `GuildCreate`（スラッシュコマンドの登録 + ギルドレコードの作成）、
-  `GuildDelete`（ギルドレコードの削除）、`InteractionCreate`（コマンドハンドラへのルーティング）。
-- `registrar.go` — コマンドを**ギルドごとに**登録し（グローバル登録ではなく
-  ギルド ID 付きの `ApplicationCommandCreate`）、`Stop()` で削除できるように
-  メモリ上に保持します。結果として、コマンドはボットの稼働中しか存在せず、
-  `GuildCreate` のたび（＝再接続のたび）に登録し直されます。
-- `router.go` — トップレベルのコマンド名から `command.HandleType` へのマップ。
-- `event.go` — ゲートウェイイベントと `application.GuildService` をつなぐ薄いアダプタ。
-
-### `internal/presentation/discord/command`
-
-`Command` は全てのコマンドが実装するインターフェースです（`Handle`、
-`GetCommand`、`SetCommand`）。ハンドラのシグネチャは次のとおりです。
-
-```go
-func(request *discordgo.ApplicationCommandInteractionData, guildId, channelId string) string
-```
-
-**ハンドラは文字列を返すだけで、Discord のセッションには一切触れません。**
-返された文字列を `InteractionResponse` にくるむのは `server.go` の役目です。
-この形を保ってください。ハンドラが容易にテストできるのはこの設計のおかげです。
-
-サブコマンドの構成は `playlist_notifier/` が手本になります。
-`playlist_notifier.go` がトップレベルのコマンドを宣言し、`data.Options[0].Name`
-でディスパッチします。各サブコマンドは自身のファイルを持ち、
-`*discordgo.ApplicationCommandOption` の変数と `*PlaylistNotifier` のメソッドを
-同じファイルにまとめます（`add.go`、`list.go`、`delete.go`、`source.go`）。
-ハンドラはアプリケーションサービスだけを呼び、文字列の引数を値オブジェクトに
-変換して渡します。
-
-### MCP サーバー（`presentation/mcpserver` と `application.QueryService`）
-
-`MCP_ADDR` が設定されているときだけ、Streamable HTTP の MCP サーバーを
-`MCP_ADDR` の `/mcp` で起動します（公式 SDK `github.com/modelcontextprotocol/go-sdk`、
-ステートレス）。起動に失敗してもログを出すだけで、ボット本体は動き続けます。
-
-- ツールは全て**読み取り専用**です: `list_playlists`、`find_videos`、`playlist_stats`、
-  `playlist_wrapped`、`random_videos`。ツールや引数の説明は日本語です。
-- `QueryService` は DB に保存した中身だけを読み、YouTube API は呼びません
-  （クォータを使いません）。見せるのは、どこかのギルドが通知登録している
-  プレイリストだけで、Discord のギルド ID やチャンネル ID は返しません。
-- 出力は構造化された JSON で、SDK が出力スキーマで検証します。nil のスライスは
-  `null` になってスキーマ違反になるので、必ず空のスライスを返してください。
-- 公開範囲は Docker ネットワークで絞っています。`docker-compose.yml` でボットを
-  `playlist-api` ネットワークにも接続し、そこでは `playlist-notifier` という別名で
-  公開します（URL は `http://playlist-notifier:8080/mcp`）。DB は既定のネットワークにしか
-  いないので、`playlist-api` に参加した他のプロジェクトからは届きません。ホストには
-  ポートを公開していません。認証はないので、公開範囲を広げるときは注意してください。
-
-### 定期実行（`presentation/scheduler` と `application.NotificationService`）
-
-- `scheduler.go` — ジョブの間隔の設定だけを持ちます。各ジョブは `guard` で
-  包まれ、`recover` で panic を捕まえて 1 回の失敗でボット全体が落ちないように
-  しています。
-- `NotificationService.NotifyUpdates`: 全ての通知設定を読み込む →
-  `LibraryService.Sync` でプレイリストの中身を DB に同期する → 非公開・削除に
-  なった動画を通知する → `notification.FindNewVideos` で差分を取る →
-  `UpdatedAt` を更新する → 投稿する、という流れです。順序に意味があります。
-  タイムスタンプの永続化はメッセージ送信の**前**に行われ、更新に成功した
-  通知設定だけが通知対象になります。通知を取りこぼす可能性と引き換えに、
-  二重通知が起きないようにしています。
-- `presentation/notifier` — `discordgo.MessageEmbed`（ラベルは日本語）を組み立て、
-  動画 1 件につき 1 通の `ChannelMessageSendEmbed` を送ります。
-
-### プレイリストの中身の保存（`domain/library` と `LibraryService`）
-
-YouTube プレイリストの中身は、サーバーごとの通知設定（`subscription.Subscription`）
-とは別に、YouTube のプレイリスト ID 単位で 2 つのテーブルに保存し、動画の状態の履歴も残します。
-
-- `playlist_items`（`library.PlaylistItem`）— プレイリストの各アイテム。
-  `AddedAt` はプレイリストに追加された時刻です。
-- `videos`（`library.Video`）— 動画ごとの最新の情報（タイトル、再生数、
-  高評価数、コメント数、公開状態、投稿日時）。非公開や削除になっても、タイトルなどの詳細は消さずに
-  残します。`Available()` が真の動画だけをユーザーに見せます。サムネイルは
-  動画 ID から作れるので保存しません（`Thumbnail()`）。
-- `video_snapshots`（`library.VideoSnapshot`）— 動画の状態の履歴（タイトル、
-  公開状態、再生数、高評価数、コメント数）。`RefreshVideos` が 6 時間ごとに、
-  更新した全動画の分を同じ時刻で 1 行ずつ追記します。値は `videos.list` の
-  結果から取るので、クォータは増えません。記録に失敗してもログを出すだけで、
-  節目の通知は続けます。古い行を消す処理はありません。
-
-投稿者（チャンネル名とアイコン）は保存しません。通知を送る直前に
-`LibraryService.LiveVideos` で取得し（最新の再生数も一緒に取れます）、
-取得に失敗したときは投稿者なしで送ります。
-
-`LibraryService.Sync` はまず `playlists.list` でアイテム数を確認し、アイテム数が
-変わったとき、または前回の全件取得から `FULL_SYNC_INTERVAL`（1 時間）が
-経ったときだけアイテムを全件取得します。保存済みのアイテムと取得したアイテムの
-突き合わせ（追加・除外・公開状態の変化・詳細が必要な動画）は
-`library.Reconcile` が行います。動画の詳細（`videos.list`）は、まだ
-詳細を持っていない動画の分だけ取得します。動画の公開状態はアイテムの
-`status.privacyStatus` から取ります（`videos.list` は非公開・削除済みの動画を
-返さないため）。全件取得の状態はメモリ上にあるので、再起動直後は全件取得します。
-
-`Sync` と `RefreshVideos` は同じ `videos` を書き換えるので、
-`LibraryService` の mutex で直列化しています。
-
-### 「新しい動画」の判定方法
-
-保存済みのアイテムと、通知済みかどうかを突き合わせる処理はありません。
-基準となるのは `Subscription.UpdatedAt` です。`notification.FindNewVideos` は
-同期結果のアイテムのうち `Subscription.IsNew(item)`
-（`!item.AddedAt.Before(s.UpdatedAt)`）が真で、動画が `Available()` なものを
-新着とみなし、追加時刻の古い順に並べます。
-`After` ではなく `!Before` なのは意図的で、基準時刻とちょうど同時刻に追加された
-動画を含めるためです。`UpdatedAt` を過去に戻せば、その時刻以降の動画を再通知できます。
-プレイリストに追加された時刻は `PlaylistItem.AddedAt`、動画自体の投稿時刻は
-`Video.PublishedAt` です。
-
-`videos` テーブルは以前、通知した動画の履歴でした。古い形のテーブル
-（`playlist_id` カラムがある）は、起動時に `persistence.Migrate` が一度だけ削除します。
+- 現在時刻は `time.Now` をコンストラクタで渡します。テストで時刻を固定するためで、
+  サービスの中では `time.Now()` を直接呼びません。
+- 日付の表示や月・年の区切りには、スケジューラの `*time.Location`（`DB_TIMEZONE`）を
+  コンストラクタで渡して使います。
 
 ## 規約
 
 ### Go のスタイル
 
-- **インターフェースを受け取り、構造体を返す**（コミット `0a14cd7`）。
-  インターフェースは使う側（ドメインの各集約、`application.Notifier`）で宣言し、
-  コンストラクタは非公開の具象型を返します（`*subscriptionRepository`、`*client`、
-  `*notifier`、`*registrar`、`*router`、`*scheduler`、`*event`）。これに倣ってください。
-  型名を参照したいという理由だけで構造体を公開しないこと。
-- コンストラクタは構築済みの依存を受け取る `NewX(...)` の形で、複合リテラルに
-  位置指定で代入します（`return &Server{s, rg, e, rt}`）。
-- エラーは `internal/domain/errors.go` に置いた**センチネル値**で、発生源
-  （Discord / YouTube / DB）ごとにグループ分けされています。リポジトリと
-  アプリケーションサービスがこれを返し、コマンド層がユーザー向けの文言に変換します。
-- ログは標準ライブラリの `log` を使い、フィールドをスペース区切りで並べます
-  （`log.Println("Guild record created:", guildId)`）。構造化ロガーは使いません。
+- インターフェースを受け取り、構造体を返します。インターフェースは使う側で宣言し、
+  コンストラクタは非公開の具象型（`*subscriptionRepository` など）を返します。
+  外から型を参照したいときも、構造体は非公開のままインターフェースで受けます。
+- コンストラクタは構築済みの依存を受け取る `NewX(...)` で、複合リテラルに位置指定で
+  代入します（`return &Server{s, rg, e, rt}`）。
+- エラーは、何が起きたかをユビキタス言語で表すセンチネル値を返し、コマンド層がユーザー向けの
+  文言に変換します。業務の失敗は関係する集約の `errors.go`（`subscription.ErrNotSubscribed`
+  など）、外部サービスに繋がらないなどユースケースの失敗は `application`
+  （`application.ErrYouTubeUnavailable`）に置きます。リポジトリは「ない」「もうある」を
+  集約のエラーに訳します。それ以外の技術的な失敗（接続できないなど）は、そのまま
+  か `fmt.Errorf("...: %w", err)` で包んで上へ返します。
+- 内側のスコープで `err` を宣言し直さず、外側に `err` があれば `if err = f(); ...` と
+  代入します（govet の shadow）。
+- 空行は nlreturn と wsl_v5 が決めます。指摘は `go tool task lint:fix` で直します。
+- ログは標準ライブラリの `log` で、フィールドをスペース区切りで並べます
+  （`log.Println("Guild record created:", guildId)`）。
 
 ### 言語
 
-- **ユーザーの目に触れる文言は日本語**です。スラッシュコマンドの説明、コマンドの
-  応答文字列、Embed のフィールドラベルが該当します。既存のトーンに合わせて
-  ください（例: `"エラー！システムに問題があります！"`）。
-- **ログとコードコメントは英語**です。
-- `README.md` は日本語です。コミットの件名は `[種別] 概要` の形式で、概要は
-  日本語と英語が混在しています。履歴に出てくる種別は `feat`、`fix`、`chore`、
-  `doc`、`refactor`、`add`、`update` です。
-
-### スラッシュコマンドを追加する
-
-1. `internal/presentation/discord/command/` 配下に `command.Command` を実装するパッケージを作る。
-2. `cmd/server/main.go` の `commands` スライスに追加する。router と registrar は
-   どちらもこのスライスから導出されるので、他に変更すべき箇所はありません。
+- ユーザーの目に触れる文言（コマンドの説明・応答、Embed のラベル）は日本語で、既存の
+  トーン（`"エラー！システムに問題があります！"`）に合わせます。
+- コードコメントは日本語（識別子や固有名詞はそのまま）、ログは英語です。
+- コミットの件名は `[種別] 概要` です。種別は `feat`、`fix`、`chore`、`doc`、`refactor`、
+  `add`、`update` から選びます。
 
 ### 永続化するフィールドを追加する
 
-`internal/domain/` の各集約の構造体に追加します。スキーマの変更は
-`internal/infrastructure/persistence/migrate.go` の `db.AutoMigrate(...)` が適用
-します。新しいモデルを追加したらここにも追加し、モデルには `TableName()` を
-定義してください。**マイグレーションファイルはありません。** AutoMigrate はカラムの
-追加しか行わないため、リネームや削除はデータベースに対して手動で行う必要があります。
+`internal/domain/` の構造体と、`infrastructure/persistence/records.go` のレコード、その間の
+変換の関数（`toXRecord`・`toDomain`）の 3 か所に追加すれば、`cmd/migrate` が
+`persistence.Migrate` の `AutoMigrate` でカラムを足します。レコードのフィールドは値オブジェクト
+ではなく基本の型（`string`・`uint64` など）にし、インデックスなどのタグもレコードに付けます。
+写し忘れは、全てのフィールドに値を入れて保存・読み戻すリポジトリのテスト（`fullVideo` など）で
+見つけます。マイグレーションファイルはありません。新しいテーブルはレコードを `Migrate` に
+追加し、レコードに `TableName()` を定義します。既存の行に値を入れる必要があるときは、AutoMigrate の後に
+何度実行しても同じ結果になる UPDATE を `Migrate` に書きます（`notified_until` の例）。リネームと削除は AutoMigrate がしないので、DB に
+手で行う必要があることをユーザーに伝えます。
+
+### テスト
+
+テストを書く・直すときは、先に同じパッケージの `helpers_test.go` を開きます
+（`.claude/rules/testing.md` の書き方が読み込まれます）。カバレッジ 100% は目指さず、
+壊れると通知の二重送信・取りこぼしや集計の誤りにつながるロジックを優先します。
 
 ## 設定
 
-`internal/env/env.go` は全ての変数を**パッケージ初期化時**にパッケージレベルの
-`var` へ読み込みます。Go 側に dotenv の読み込み処理はありません。`.env` を
-読むのは `docker compose`（`env_file:`）であって、バイナリではありません。
-Docker の外で実行する場合は、自分で環境変数をエクスポートする必要があります。
-変数が未設定の場合はエラーにならず、空文字列になります。
+`internal/env/env.go` は全ての変数をパッケージ初期化時に読み込みます。アプリは `.env` を
+読まない（読むのは `docker compose` の `env_file:`）ので、Docker の外で `go run` するときは
+環境変数を自分でエクスポートします。未設定の変数は空文字列になります。
 
 | 変数 | 用途 |
 |---|---|
-| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | PostgreSQL の DSN の構成要素（`sslmode=disable`） |
-| `DB_TIMEZONE` | IANA のタイムゾーン名。DSN と gocron のロケーションの両方に使われる |
-| `DISCORD_ACCESS_TOKEN` | `env.DISCORD_TOKEN` に読み込まれる |
-| `YOUTUBE_APIKEY` | `env.YOUTUBE_TOKEN` に読み込まれる |
-| `MCP_ADDR` | MCP サーバーの待ち受けアドレス（例 `:8080`）。空なら起動しない。`docker-compose.yml` の `environment:` で設定している |
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | PostgreSQL の DSN（`sslmode=disable`） |
+| `DB_TIMEZONE` | IANA のタイムゾーン名。DSN と gocron のロケーションの両方に使う |
+| `DISCORD_ACCESS_TOKEN` | `env.DISCORD_TOKEN` に読み込まれる（名前が違う） |
+| `YOUTUBE_APIKEY` | `env.YOUTUBE_TOKEN` に読み込まれる（名前が違う） |
+| `MCP_ADDR` | MCP サーバー（`cmd/mcp`）の待ち受けアドレス（例 `:8080`）。`docker-compose.yml` の `mcp` で設定 |
 
-`DISCORD_ACCESS_TOKEN` と `YOUTUBE_APIKEY` は、環境変数名と Go の識別子名が一致していない点に注意してください。
+実際のトークンはコード・テスト・コミットメッセージ・PR の説明に書かず、`.env`
+（gitignore 済み）だけに置きます。
 
-`.env`（gitignore 済み）をコミットしないこと。また、実際のトークンをコード、
-テスト、コミットメッセージ、PR の説明に貼り付けないこと。
+## YouTube API
 
-## YouTube API の使い方
+クォータは 1 日 10,000 ユニット（list 系は 1 回 1 ユニット）です。YouTube から取る前に、
+DB に保存した中身（`library.PlaylistRepository` など）で済ませられないかを先に検討します。
 
-`internal/infrastructure/youtube/client.go` は全ての呼び出しを `MAX_BATCH_SIZE = 50` でバッチ化し
-（プレイリスト、動画、チャンネル）、プレイリストアイテムは
-`MAX_RESULTS_PER_PAGE = 50` でページングします。API のレスポンスは一部の
-フィールドが欠けることがあるので、nil を考慮して読みます。タイムスタンプの
-パースには `YOUTUBE_TIMEFORMAT = "2006-01-02T15:04:05Z"` を使います。
+## 運用
 
-主な制約はクォータ（標準で 1 日 10,000 ユニット、list 系は 1 回 1 ユニット）です。
-YouTube から直接データを取る前に、DB に保存した中身（`library.Repository`）で
-済ませられないか検討してください。
+友達のサーバー向けに少人数で動かしているボットです。数日止まっても困る人はいないので、
+デプロイやマイグレーション、コンテナの再起動を慎重にやりすぎる必要はありません。
+ゼロダウンタイム、ロールバック手順、段階的なリリースなどは考えず、壊れたら直して
+もう一度デプロイすれば十分です。ただし、DB のデータ（通知設定や動画の履歴）は
+作り直せないので、消す操作だけは事前に確認します。
 
-プレイリストアイテムの `snippet.channelId` は、ドキュメント上は「追加した
-ユーザー」ですが、実際には常にプレイリストの所有者を返します。追加者は
-取得できません。
+## 検証できないこと
 
-## テスト
-
-現時点でリポジトリに **`_test.go` ファイルは 1 つもありません**。テストコードは書かない
-方針です。
-
-変更の検証は最低でも `go build ./... && go vet ./...` で行ってください。
-Discord や YouTube の挙動に関わる変更は実際の認証情報とテスト用サーバーが
-必要です。検証できていない場合は、検証したと述べずにその旨を明示してください。
+Discord や YouTube の実際の挙動は、本物の認証情報とテスト用サーバーがないと確かめられ
+ません。確かめていない場合は、報告にその旨を書きます。
 
 ## 既知の挙動
 
-いずれも既存の挙動です。ついでに「修正」しないでください。ただし把握しておく
-必要があります。
+いずれも既存の挙動で、テストもこの挙動のまま固定しています。頼まれない限り直さず、
+関係するときは把握したうえで作業します。
 
 - `subscription.Repository` の `FindAll` と `FindByGuild` は、結果が空のときに空の
-  スライスではなく `domain.ErrDBRecordNotFound` を返します。そのため、どこにも
+  スライスではなく `subscription.ErrNotSubscribed` を返します。そのため、どこにも
   プレイリストが登録されていない状態では、スケジューラが 5 分ごとに
-  `Could not notify cause: record not found` を出力し続けます。
+  `Could not notify cause: playlist is not subscribed` を出力し続けます。
 - 上記の影響で、プレイリストを 1 つも持たないギルドでは
-  `application.GuildService.Unregister` が途中で return するため、`GuildDelete` の際に
-  ギルドのレコードが削除されません。
-- `add.go` と `delete.go` はエラーを `switch err { case ... }`（完全一致）で
-  比較していますが、`list.go` は `errors.Is` を使っています。前者では
-  ラップされたエラーが `default` に流れます。
-- `subscription.Repository.DeleteAll` は通知設定を論理削除（`gorm.Model`）します。
-  `playlist_items` と `videos` は他のサーバーと共有しているので削除しません。
-- `playlists.guild_id` の外部キー `fk_guilds_playlists` は、以前は GORM が
-  関連付けから導出していました。集約を ID で参照するようにしたため、
-  `persistence.Migrate` が明示的に作成します。
-- Dockerfile は `go run` を実行します（バイナリのビルドもマルチステージ
-  ビルドもしません）。また `docker-compose.yml` はソースをコンテナに
-  バインドマウントします。
+  `GuildService.Unregister` が途中で return し、`GuildDelete` の際にギルドの
+  レコードが削除されません。
+- `add.go` と `delete.go` はエラーを `switch err`（完全一致、`//nolint:errorlint`）で
+  比較し、`list.go` は `errors.Is` を使っています。前者ではラップされたエラーが
+  `default` に流れます。
+- `subscription.Repository.DeleteAll` は通知設定を論理削除します。`playlist_items` と
+  `videos` は他のサーバーと共有しているので削除しません。
+- `playlists.guild_id` の外部キー `fk_guilds_playlists` は、集約を ID で参照するように
+  したため `persistence.Migrate` が明示的に作成します。
+- Dockerfile は `go run` を実行し（バイナリのビルドはしない。`migrate` と `mcp` は `command:` で
+  `cmd/migrate`・`cmd/mcp` に差し替える）、`docker-compose.yml` は
+  ソースをコンテナにバインドマウントします。

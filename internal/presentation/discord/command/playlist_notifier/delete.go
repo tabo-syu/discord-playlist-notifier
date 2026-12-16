@@ -2,9 +2,10 @@ package playlist_notifier
 
 import (
 	"github.com/bwmarrin/discordgo"
-	"github.com/tabo-syu/discord-playlist-notifier/internal/domain"
+
 	"github.com/tabo-syu/discord-playlist-notifier/internal/domain/guild"
 	"github.com/tabo-syu/discord-playlist-notifier/internal/domain/library"
+	"github.com/tabo-syu/discord-playlist-notifier/internal/domain/subscription"
 )
 
 var deleteSubCommand = &discordgo.ApplicationCommandOption{
@@ -17,11 +18,17 @@ var deleteSubCommand = &discordgo.ApplicationCommandOption{
 }
 
 func (c *PlaylistNotifier) delete(guildId string, playlistId string) string {
+	id, err := library.ParsePlaylistID(playlistId)
+	if err != nil {
+		return INVALID_PLAYLIST_ID_MESSAGE
+	}
+
 	var message string
-	switch c.subscriptions.Unsubscribe(guild.DiscordID(guildId), library.PlaylistID(playlistId)) {
+	//nolint:errorlint // 完全一致での比較は既知の挙動（CLAUDE.md）
+	switch c.subscriptions.Unsubscribe(guild.DiscordID(guildId), id) {
 	case nil:
 		message = "指定されたプレイリストを削除しました。"
-	case domain.ErrDBRecordNotFound:
+	case subscription.ErrNotSubscribed:
 		message = "通知登録されていないプレイリストです。"
 	default:
 		message = "エラー！システムに問題があります！"

@@ -1,6 +1,6 @@
-// Package mcpserver serves the read-only use cases as an MCP server over
-// Streamable HTTP, so that other bots (Claude Code) can look up the
-// subscribed playlists.
+// Package mcpserver は読み取り専用のユースケースを Streamable HTTP の
+// MCP サーバーとして提供し、他のボット（Claude Code）が通知登録された
+// プレイリストを参照できるようにする。
 package mcpserver
 
 import (
@@ -16,20 +16,20 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Path the MCP endpoint is served at
+// MCP のエンドポイントを提供するパス
 const ENDPOINT_PATH = "/mcp"
 
 type server struct {
 	http *http.Server
 }
 
-func NewServer(addr string, q *application.QueryService, loc *time.Location) *server {
+func NewServer(addr string, q *application.QueryService, loc *time.Location, now func() time.Time) *server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "playlist-notifier", Version: "1.0.0"}, &mcp.ServerOptions{
 		Instructions: INSTRUCTIONS,
 	})
-	addTools(s, &tools{q, loc})
+	addTools(s, &tools{q, loc, now})
 
-	// Stateless: the tools never call back the client, so no session is kept
+	// ステートレス: ツールがクライアントを呼び返すことはないので、セッションは保持しない
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
 		Stateless: true,
 	})
@@ -39,7 +39,13 @@ func NewServer(addr string, q *application.QueryService, loc *time.Location) *se
 	return &server{&http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}}
 }
 
-// Serve starts listening and serves in the background.
+// Handler は MCP のエンドポイントを持つ HTTP ハンドラを返す。テストで
+// 待ち受けずにサーバーを動かすのに使う。
+func (s *server) Handler() http.Handler {
+	return s.http.Handler
+}
+
+// Serve は待ち受けを始め、バックグラウンドで提供する。
 func (s *server) Serve() error {
 	listener, err := net.Listen("tcp", s.http.Addr)
 	if err != nil {
@@ -51,6 +57,7 @@ func (s *server) Serve() error {
 			log.Println("MCP server stopped cause:", err)
 		}
 	}()
+
 	log.Println("Started MCP server:", s.http.Addr+ENDPOINT_PATH)
 
 	return nil
@@ -59,9 +66,11 @@ func (s *server) Serve() error {
 func (s *server) Stop() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
 	if err := s.http.Shutdown(ctx); err != nil {
 		return err
 	}
+
 	log.Println("Stopped MCP server")
 
 	return nil

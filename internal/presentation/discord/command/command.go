@@ -4,10 +4,22 @@ import (
 	"github.com/bwmarrin/discordgo"
 )
 
-type HandleType func(request *discordgo.ApplicationCommandInteractionData, guildId string, channelId string) string
+// Response はコマンドが返す応答。ハンドラは組み立てるだけで、
+// 送るのはサーバーの役目。
+type Response struct {
+	Content string
+	Files   []*discordgo.File
+}
+
+// Text は本文だけの応答。
+func Text(content string) *Response {
+	return &Response{Content: content}
+}
+
+type HandleType func(request *discordgo.ApplicationCommandInteractionData, guildId string, channelId string) *Response
 
 type Command interface {
-	Handle(request *discordgo.ApplicationCommandInteractionData, guildId string, channelId string) string
+	Handle(request *discordgo.ApplicationCommandInteractionData, guildId string, channelId string) *Response
 	GetCommand() *discordgo.ApplicationCommand
 	SetCommand(*discordgo.ApplicationCommand)
 }
