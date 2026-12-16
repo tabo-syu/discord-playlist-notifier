@@ -30,8 +30,8 @@ type FetchedItem struct {
 type VideoSync struct {
 	// 取得したアイテムの全ての動画。初めて見る動画も含む
 	Videos map[VideoID]*Video
-	// 非公開・削除になった動画
-	Hidden []*Video
+	// 非公開・削除になった動画のイベント。動画を保存した後に配る
+	Hidden []*VideoHidden
 	// 視聴可能で、詳細をまだ一度も取得していない動画
 	NeedDetails []VideoID
 
@@ -58,8 +58,8 @@ func SyncVideos(fetched []*FetchedItem, videos map[VideoID]*Video) *VideoSync {
 		}
 
 		changed, hidden := video.ChangePrivacy(f.PrivacyStatus)
-		if hidden {
-			s.Hidden = append(s.Hidden, video)
+		if hidden != nil {
+			s.Hidden = append(s.Hidden, hidden)
 		}
 
 		if changed {
@@ -86,7 +86,7 @@ func (s *VideoSync) ApplyDetails(details []*Video) {
 }
 
 // RestoreWatchable は、Hidden のうち videos のエンドポイントが見られる状態で
-// 返した動画を Hidden から除き、公開状態をその値に戻す。playlistItems の
+// 返した動画のイベントを Hidden から除き、公開状態をその値に戻す。playlistItems の
 // エンドポイントは、公開中の動画をページ単位でまとめて削除済みとして返すことが
 // あるため。live には videos のエンドポイントから取得した動画を渡す。戻した
 // 動画を返す。
@@ -99,18 +99,21 @@ func (s *VideoSync) RestoreWatchable(live []*Video) []*Video {
 		}
 	}
 
-	var hidden, restored []*Video
+	var (
+		hidden   []*VideoHidden
+		restored []*Video
+	)
 
-	for _, v := range s.Hidden {
-		status, ok := watchable[v.YoutubeID]
+	for _, e := range s.Hidden {
+		status, ok := watchable[e.Video.YoutubeID]
 		if !ok {
-			hidden = append(hidden, v)
+			hidden = append(hidden, e)
 
 			continue
 		}
 
-		v.ChangePrivacy(status)
-		restored = append(restored, v)
+		e.Video.ChangePrivacy(status)
+		restored = append(restored, e.Video)
 	}
 
 	s.Hidden = hidden
